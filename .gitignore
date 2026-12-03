@@ -1,0 +1,29 @@
+# 构建缓存
+build/
+*.manifest
+
+# 打包产物（安装包发布在 GitHub Releases，不进仓库）
+dist/
+*.exe
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# 程序运行时生成在安装目录里的用户数据与观测文件
+settings.json
+connections.json
+status_report.json
+tray_timing.log
+tray_error.log
+shots/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
