@@ -118,17 +118,13 @@ def ellipsis(value, size, max_width, bold=True):
 class Painter(object):
     """一帧画面的绘制与命中区计算。"""
 
-    def __init__(self, data, selected, hover=None, editing=False, drag_value=None,
-                 view="devices", settings=None):
+    def __init__(self, data, selected, hover=None, view="devices", settings=None):
         self.data = data or {}
         self.selected = selected
         self.hover = hover
-        self.editing = editing
-        self.drag_value = drag_value
         self.view = view
         self.settings = settings or core.get_settings()
         self.hits = []
-        self.slider_span = (0, 1)
         self.frame = None
 
     # ---- 入口 ----------------------------------------------------------- #
@@ -202,9 +198,8 @@ class Painter(object):
                 round_rect(d, box, 14, fill=PANEL if online else (16, 20, 26),
                            outline=ACCENT_DIM if self.hover == "sel:" + kind else STROKE)
 
-            self.frame.paste(glyph(kind, 40, TEXT if online else DIM),
-                             (LIST_X + 18, y + 20), glyph(kind, 40,
-                                                          TEXT if online else DIM))
+            icon = glyph(kind, 40, TEXT if online else DIM)
+            self.frame.paste(icon, (LIST_X + 18, y + 20), icon)
 
             name = info.get("label") if online else core.KIND_LABEL[kind] + " · 未连接"
             text(d, (LIST_X + 74, y + 20), ellipsis(name, 15, LIST_W - 74 - 20),
@@ -290,25 +285,20 @@ class Painter(object):
             self.hits.append((chip, "conn:" + value))
 
         # 操作区
-        if self.editing:
-            self._editor(d, pct)
-            return
         if not online:
             text(d, (DETAIL_X, ACTION_Y + 14),
                  "接上设备或插入 2.4G 接收器后，这里和托盘会自动出现。", 12, DIM)
         else:
             self._button(d, (DETAIL_X, ACTION_Y, DETAIL_X + 136, ACTION_Y + 44),
-                         "手动设置电量", True, "edit")
-            self._button(d, (DETAIL_X + 152, ACTION_Y, DETAIL_X + 276,
-                             ACTION_Y + 44), "重新读取", False, "refresh")
+                         "重新读取", "refresh")
             source = info.get("source")
             if source:
-                text(d, (DETAIL_X + 296, ACTION_Y + 15), "数据来源：" + source, 12, DIM)
+                text(d, (DETAIL_X + 156, ACTION_Y + 15), "数据来源：" + source, 12, DIM)
 
         self._note(d, info, online)
 
     def _note(self, d, info, online):
-        """底部说明卡：解释这台设备的电量到底是怎么来的，避免「为什么是手动」的疑问。"""
+        """底部说明卡：解释这台设备的电量是怎么读出来的。"""
         card = (DETAIL_X, 524, W - PAD, 600)
         round_rect(d, card, 16, fill=PANEL, outline=STROKE)
         text(d, (DETAIL_X + 20, 538), "读取说明", 12, MUTED)
@@ -318,46 +308,19 @@ class Painter(object):
         if not online:
             lines = ["设备当前不在线，托盘里也不会占用位置。",
                      "接入后自动识别品牌、连接方式与电量通道。"]
-        elif "手动" in source:
-            lines = ["该接收器不向系统转发电量，当前显示的是手动设置值。",
-                     "设备识别与连接状态仍为实时读取；换用标准 HID 电量固件后会自动切回自动。"]
+        elif "私有" in source:
+            lines = ["电量来自厂商私有报文：设备不上报标准 HID 电量，改在自定义帧里回一个百分比。",
+                     "读数与厂商软件一致；个别型号固件休眠时会暂时读不到，恢复活动后自动回来。"]
         elif pct is None:
-            lines = ["没有检测到标准电量通道（HID Battery Strength），可手动设置一个值。",
-                     "键盘有线连接时通常不提供电量，属正常现象。"]
+            lines = ["这台设备没有可用的电量通道：既不上报标准 HID 电量，也没有可解析的私有报文。",
+                     "按「只显示有电量的设备」的规则，它不会占用托盘位置。"]
         else:
-            lines = ["电量来自系统标准通道，无需手动干预。",
-                     "托盘图标每 30 秒随刷新结果更新。"]
+            lines = ["电量来自系统标准通道（HID 或 Windows 电池接口），无需人工干预。",
+                     "托盘图标每 {} 秒随刷新结果更新。".format(
+                         self.settings["refresh_seconds"])]
         for index, line in enumerate(lines):
             text(d, (DETAIL_X + 20, 558 + index * 22),
                  ellipsis(line, 12, DETAIL_W - 40, False), 12, DIM)
-
-    def _editor(self, d, pct):
-        value = self.drag_value if self.drag_value is not None else (pct or 0)
-        box = (DETAIL_X, ACTION_Y - 10, DETAIL_X + DETAIL_W, ACTION_Y + 116)
-        round_rect(d, box, 16, fill=PANEL_HI, outline=ACCENT_DIM)
-        text(d, (DETAIL_X + 20, ACTION_Y + 4), "手动设置电量", 13, TEXT, True)
-        text(d, (DETAIL_X + DETAIL_W - 20, ACTION_Y + 2), "{}%".format(value),
-             18, battery_tone(value), True, "ra")
-        text(d, (DETAIL_X + 20, ACTION_Y + 26),
-             "接收器不转发电量时用它兜底；改回自动会立刻重新读取。", 11, DIM)
-
-        x0, x1 = DETAIL_X + 20, DETAIL_X + DETAIL_W - 120
-        y = ACTION_Y + 54
-        self.slider_span = (x0, x1)
-        round_rect(d, (x0, y - 3, x1, y + 3), 3, fill=(34, 42, 56))
-        span = int((x1 - x0) * value / 100.0)
-        round_rect(d, (x0, y - 3, x0 + max(3, span), y + 3), 3, fill=battery_tone(value))
-        knob = x0 + span
-        d.ellipse((knob - 9, y - 9, knob + 9, y + 9), fill=WHITE + (255,))
-        d.ellipse((knob - 5, y - 5, knob + 5, y + 5), fill=battery_tone(value) + (255,))
-        self.hits.append(((x0 - 8, y - 16, x1 + 8, y + 16), "slider"))
-
-        self._button(d, (DETAIL_X + 20, y + 20, DETAIL_X + 104, y + 54),
-                     "保存", True, "save")
-        self._button(d, (DETAIL_X + 114, y + 20, DETAIL_X + 198, y + 54),
-                     "取消", False, "cancel")
-        self._button(d, (DETAIL_X + 208, y + 20, DETAIL_X + 320, y + 54),
-                     "改为自动", False, "auto")
 
     def _settings(self, d):
         """设置页：托盘图标、显示规则、开机自启、刷新节奏。"""
@@ -384,7 +347,7 @@ class Painter(object):
         card = (PAD, 332, W - PAD, 460)
         round_rect(d, card, 16, fill=PANEL, outline=STROKE)
         text(d, (PAD + 24, 348), "自动刷新", 14, TEXT, True)
-        text(d, (PAD + 24, 372), "电量与连接状态的更新节奏；插拔设备后会立刻刷新一次。",
+        text(d, (PAD + 24, 372), "电量与连接状态的更新节奏；点击重新读取可立即获取当前状态。",
              11, DIM)
         for index, sec in enumerate(core.REFRESH_CHOICES):
             bx = PAD + 24 + index * 112
@@ -445,19 +408,13 @@ class Painter(object):
         self.hits.append((box, "autostart"))
 
     # ---- 组件 ----------------------------------------------------------- #
-    def _button(self, d, box, label, primary=False, action=None):
+    def _button(self, d, box, label, action):
         hovered = self.hover == action
-        if primary:
-            fill, outline, color = (ACCENT if hovered else ACCENT_DIM), ACCENT, WHITE
-        else:
-            fill = PANEL_HI if hovered else CHIP
-            outline = ACCENT_DIM if hovered else STROKE
-            color = TEXT
-        round_rect(d, box, 14, fill=fill, outline=outline)
+        round_rect(d, box, 14, fill=ACCENT if hovered else ACCENT_DIM,
+                   outline=ACCENT)
         text(d, ((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0), label, 13,
-             color, True, "mm")
-        if action:
-            self.hits.append((box, action))
+             WHITE, True, "mm")
+        self.hits.append((box, action))
 
     def _chip(self, d, x, y, label, color):
         w = 26 + int(font(12).getlength(label))
@@ -474,7 +431,6 @@ class Center(object):
     def __init__(self, state):
         import tkinter as tk
         from PIL import ImageTk
-        self.tk = tk
         self.ImageTk = ImageTk
         self.state = state
         self.root = tk.Tk()
@@ -489,8 +445,6 @@ class Center(object):
         self.selected = "mouse"
         self.view = "devices"
         self.hover = None
-        self.editing = False
-        self.drag_value = None
         self.painter = Painter({}, self.selected, view=self.view)
         self.photo = None
         self.image_id = self.canvas.create_image(0, 0, anchor="nw")
@@ -498,7 +452,6 @@ class Center(object):
 
         self.root.protocol("WM_DELETE_WINDOW", self.hide)
         self.canvas.bind("<Button-1>", self._on_click)
-        self.canvas.bind("<ButtonRelease-1>", self._on_release)
         self.canvas.bind("<Motion>", self._on_motion)
         self.canvas.bind("<Leave>", lambda e: self._set_hover(None))
         self.tick()
@@ -534,21 +487,14 @@ class Center(object):
         return None
 
     def _on_motion(self, event):
-        if self.drag_value is not None:
-            self._slide(event.x)
-            return
         self._set_hover(self._hit(event.x, event.y))
 
     def _on_click(self, event):
         action = self._hit(event.x, event.y)
         if not action:
             return
-        if action == "slider":
-            self._slide(event.x)
-        elif action.startswith("view:"):
+        if action.startswith("view:"):
             self.view = action.split(":", 1)[1]
-            self.editing = False
-            self.drag_value = None
             self.render()
         elif action.startswith("toggle:"):
             self._toggle(action.split(":", 1)[1])
@@ -557,40 +503,15 @@ class Center(object):
             self.render()
         elif action.startswith("sel:"):
             self.selected = action.split(":", 1)[1]
-            self.editing = False
-            self.drag_value = None
             self.render()
         elif action == "refresh":
             core.start_refresh(force=True)
-        elif action == "edit":
-            self.editing = True
-            self.drag_value = self.painter.device(self.selected).get("pct")
-            self.render()
-        elif action == "cancel":
-            self.editing = False
-            self.drag_value = None
-            self.render()
-        elif action == "save":
-            if self.drag_value is not None:
-                core.set_battery_override(self.selected, int(self.drag_value))
-            self.editing = False
-            self.drag_value = None
-            self.root.after(500, self.render)
-        elif action == "auto":
-            core.set_battery_override(self.selected, None)
-            self.editing = False
-            self.drag_value = None
-            self.root.after(500, self.render)
         elif action.startswith("conn:"):
             core.set_connection_override(self.selected, action.split(":", 1)[1])
             self.root.after(500, self.render)
         elif action == "autostart":
             core.toggle_autostart()
             self.render()
-
-    def _on_release(self, event):
-        # 松手后保留拖动值（点「保存」才写盘），不要弹回原值
-        return
 
     def _toggle(self, key):
         """开关：autostart 走快捷方式文件，其余写 settings.json。"""
@@ -605,14 +526,6 @@ class Center(object):
         core.log_timing("click {} 设置 {:.1f}ms 重绘 {:.1f}ms 合计 {:.1f}ms".format(
             key, (after_set - started) * 1000.0,
             (done - after_set) * 1000.0, (done - started) * 1000.0))
-
-    def _slide(self, x):
-        x0, x1 = self.painter.slider_span
-        pct = int(round((x - x0) * 100.0 / max(1, x1 - x0)))
-        pct = max(0, min(100, pct))
-        if pct != self.drag_value:
-            self.drag_value = pct
-            self.render()
 
     def _set_hover(self, target):
         if target != self.hover:
@@ -632,9 +545,9 @@ class Center(object):
     def render(self):
         if self.root.state() == "withdrawn":
             return
-        painter = Painter(self.data(), self.selected, self.hover, self.editing,
-                          self.drag_value, self.view, core.get_settings())
-        img, hits = painter.render()
+        painter = Painter(self.data(), self.selected, self.hover,
+                          self.view, core.get_settings())
+        img, _ = painter.render()
         self.painter = painter
         self.photo = self.ImageTk.PhotoImage(img)
         self.canvas.itemconfig(self.image_id, image=self.photo)
@@ -703,15 +616,13 @@ def main():
     parser = argparse.ArgumentParser(description="外设中心预览")
     parser.add_argument("--shot", default="center_preview.png")
     parser.add_argument("--demo", action="store_true")
-    parser.add_argument("--edit", action="store_true", help="展示手动设置电量面板")
     parser.add_argument("--view", default="devices", choices=("devices", "settings"),
                         help="出图哪一页：设备 / 设置")
     parser.add_argument("--selected", default="headset")
     args = parser.parse_args()
 
     data = core.demo_status() if args.demo else core.collect_status()
-    painter = Painter(data, args.selected, None, args.edit,
-                      72 if args.edit else None, args.view, core.get_settings())
+    painter = Painter(data, args.selected, None, args.view, core.get_settings())
     img, _ = painter.render()
     img.convert("RGB").save(args.shot)
     print(json.dumps({"shot": os.path.abspath(args.shot),

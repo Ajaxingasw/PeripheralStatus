@@ -57,6 +57,8 @@ def tidy_dist():
 
 def main():
     what = (sys.argv[1] if len(sys.argv) > 1 else "all").lower()
+    if what not in ("all", "tray", "setup"):
+        raise SystemExit("用法: python build.py [all|tray|setup]")
     if what in ("all", "tray"):
         build("PeripheralStatusTray.spec", TRAY_OUT)
     if what in ("all", "setup"):

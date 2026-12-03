@@ -5,7 +5,7 @@ a = Analysis(
     ['tray_status.py'],
     pathex=[],
     binaries=[],
-    datas=[('app.ico', '.'), ('batteries.json', '.')],
+    datas=[('app.ico', '.')],
     hiddenimports=['peripheral_center'],
     hookspath=[],
     hooksconfig={},

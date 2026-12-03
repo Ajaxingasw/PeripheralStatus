@@ -1,6 +1,6 @@
 # 外设状态（PeripheralStatus）
 
-![version](https://img.shields.io/badge/version-1.3.4-blue.svg)
+![version](https://img.shields.io/badge/version-2.0.1-blue.svg)
 
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4.svg)
 
@@ -17,7 +17,7 @@ Windows 托盘小工具，读取鼠标 / 键盘 / 耳机的连接方式与电量
 > 无线键盘接 2.4G 接收器时连电池图标都没有。这个工具把「连着谁、什么方式连的、还剩多少电」  
 > 压成一枚 16×16 的托盘图标，抬眼看一眼就知道。
 
-- 版本：1.3.4
+- 版本：2.0.1
 - 运行环境：Windows 10/11 64 位；源码方式需 Python 3.10，**发布版不需要任何依赖**
 - 交付物：`外设状态_安装程序.exe`（一个文件装完全部内容，下载方式见下节）
 - 本项目的开发流程沉淀在 [`docs/软件开发流程.md`](docs/软件开发流程.md)，后续改动按该流程执行
@@ -39,17 +39,17 @@ Windows 托盘小工具，读取鼠标 / 键盘 / 耳机的连接方式与电量
 
 ## 界面
 
-设备中心（左：设备列表与电量条；右：环形电量、连接方式、手动覆盖）：
+设备中心（左：设备列表与电量条；右：环形电量、连接方式、电量来源）：
 
-![设备中心](center.png)
+![设备中心](screenshots/center.png)
 
 设置页（改完立即生效，不用重启）：
 
-![设置](settings.png)
+![设置](screenshots/settings.png)
 
 托盘图标：16 / 24 / 32 px 三档，按电量变色（0–20% 红、20–50% 黄、50–100% 绿），细线条 + 透明底，适配深色与浅色任务栏：
 
-![托盘图标](tray_icons.png)
+![托盘图标](screenshots/tray_icons.png)
 
 ---
 
@@ -70,12 +70,11 @@ PeripheralStatus/
 ├── 【打包配置 4 个】
 │   ├── PeripheralStatusTray.spec  托盘 exe 的 PyInstaller 配置
 │   ├── Installer.spec             安装包的 PyInstaller 配置（内含托盘 exe）
-│   ├── version_tray.txt           托盘 exe 的文件属性（1.3.4.0）
-│   └── version_setup.txt          安装包 exe 的文件属性（1.3.4.0）
+│   ├── version_tray.txt           托盘 exe 的文件属性（2.0.1.0）
+│   └── version_setup.txt          安装包 exe 的文件属性（2.0.1.0）
 │
-├── 【构建输入 2 个，随包发布】
-│   ├── app.ico                    程序图标；也是「无可显示设备」时的兜底托盘图标
-│   └── batteries.json             出厂手动电量（这三款设备读不到自动电量，必须带）
+├── 【构建输入 1 个，随包发布】
+│   └── app.ico                    程序图标；也是「无可显示设备」时的兜底托盘图标
 │
 ├── docs/
 │   └── 软件开发流程.md             本项目的九步开发 SOP（需求收敛 → 量化诊断 → 真机验证 …）
@@ -111,7 +110,6 @@ PeripheralStatus/
 | ------ | ----------------------------------------------------------------------------------------- |
 | 程序本体   | `%LOCALAPPDATA%\Programs\PeripheralStatus\PeripheralStatusTray.exe`（向导里可改盘）               |
 | 图标     | 同目录 `app.ico`（兜底托盘图标用）                                                                    |
-| 出厂电量   | 同目录 `batteries.json`。**必须随包发**：三款设备都不上报电量，缺了它新机器会「全部设备无电量、托盘全空」；覆盖安装时已有的文件原样保留            |
 | 卸载登记   | `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\PeripheralStatus`（「设置 → 应用」里那条） |
 | 开始菜单   | `开始菜单\程序\外设状态\`（程序 + 卸载外设状态）                                                              |
 | 桌面快捷方式 | 完成页勾选后创建，**带 `--center`，点开就是管理界面**                                                        |
@@ -141,9 +139,9 @@ PeripheralStatus/
 
 ```json
 {
-  "version": "1.3.4",
+  "version": "2.0.1",
   "target": "C:\\Users\\<用户>\\AppData\\Local\\Programs\\PeripheralStatus",
-  "files": ["PeripheralStatusTray.exe", "app.ico", "batteries.json"],
+  "files": ["PeripheralStatusTray.exe", "app.ico"],
   "desktop_lnk": true,
   "startup_lnk": true,
   "startmenu_lnk": true,
@@ -153,7 +151,7 @@ PeripheralStatus/
 }
 ```
 
-`files` 里少于三个、或任一 `*_lnk` / `uninstall_entry` 为 `false`，就说明这个包不能发。
+`files` 里少于两个、或任一 `*_lnk` / `uninstall_entry` 为 `false`，就说明这个包不能发。
 
 ### 换台电脑怎么装
 
@@ -168,7 +166,7 @@ PeripheralStatus/
 
 - **SmartScreen**：exe 未做代码签名，首次运行会弹蓝色「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」；个别杀软会误报 PyInstaller 单文件，加信任即可。
 - **图标常显**：注册托盘图标时会自动写 `HKCU\Control Panel\NotifyIconSettings` 的 `IsPromoted=1`（Win11），Win10 没有这个键，靠 `NIS_HIDDEN` 位保证不被折叠——两边都不需要手动设置。
-- **电量靠 `batteries.json`**：三台设备的固件都不声明 Battery Strength（键盘 8 个 HID 接口全查过），自动读电量的通道不存在。安装包带一份出厂值，装好即有显示；换设备或读数不准时，右键托盘图标手动指定百分比，或直接改安装目录的 `batteries.json`（键为 `VID_PID`）。覆盖安装不会冲掉你改过的值。
+- **电量全部来自设备本身**：标准 HID Battery Strength → Windows `Win32_Battery` → 厂商私有报文（解析自定义帧里的百分比字节）。三条路都拿不到就如实显示「无电量数据」，**没有任何人工填写的值**，所以不会出现「显示 100% 其实快没电」这种情况。
 - **个别机器首次装完图标可能落在溢出面板**：Win11 靠 `NotifyIconSettings` 记「哪些图标常显」，程序注册图标后会写 `IsPromoted=1`，绝大多数机器随即显示在任务栏。若某台机器仍看不到，点一下托盘区的 `^` 把图标拖出来，或「任务管理器 → 资源管理器 → 重新启动」——做一次就永久生效，之后升级安装都不再需要。
 
 ---
@@ -180,7 +178,7 @@ PeripheralStatus/
 | 桌面 / 开始菜单快捷方式 | 带 `--center`：没在运行时启动托盘并**直接打开管理界面**；已经在运行时只把窗口唤到前台，不会开第二套   |
 | 开机自启          | 不带参数：登录后静默进托盘，不弹窗、不抢焦点                                      |
 | 单击托盘图标        | 和快捷方式一致，直接进管理界面                                             |
-| 右键托盘图标        | 设备中心 / 设置 / 刷新 / 各设备的手动电量与连接方式 / 通知区图标开关 / 图标常显 / 开机自启 / 退出 |
+| 右键托盘图标        | 设备中心 / 设置 / 刷新 / 各设备的连接方式 / 通知区图标开关 / 图标常显 / 开机自启 / 退出 |
 
 托盘程序的全部命令行参数：
 
@@ -246,6 +244,31 @@ click show_icons 设置 19.3ms 重绘 15.2ms 合计 34.4ms
 
 `变更=False` 或 `0.0ms` 就说明没通知到托盘（历史上就是那个双模块问题）。
 
+### 电量到底是怎么读出来的
+
+按顺序尝试，任一条拿到就停：
+
+1. **Windows `Win32_Battery`**——系统自己认得的电池设备；
+2. **标准 HID Battery Strength**（usage page `0x06` / usage `0x20`）——国际通用，插上就准；
+3. **厂商私有报文**——设备既不支持 1 也不支持 2 时，读它的自定义集合，把帧里
+   **尾部第一个非零字节**当作百分比（`… 00 00 62 00 00` → `0x62` = 98%）。
+
+第 3 条是 2.0.1 新增的，也是这次真正把电量读准的关键。它有两条硬规则：
+
+- **已实测型号走精确规则**：`VENDOR_BATTERY_KNOWN` 里登记 `(VID, PID) → (usage page, report ID)`，
+  例如 K7 Ultra 是 `(0x3837, 0x1001) → (0xFF0B, 0x2A)`，读到的 `0x62` 就是 98%。
+- **没登记的型号必须多帧互证**：同一个设备上**至少两处报文给出同一个值**才采信，
+  否则宁可显示「无电量数据」。这条是血的教训——本机耳机只有一条可读报文 `ED 02 02 0E`
+  （尾部 `0x0E` = 14），键盘有一条 `… 08`（尾部 8）；要是单帧硬猜，就会把 14 / 8 当电量显示出去。
+
+所以现在的规则是「**宁可没有，也不显示错值**」。接一台新厂商设备时，先跑
+`PeripheralStatusTray.exe --battery-probe` 看它吐什么，能对上就往 `VENDOR_BATTERY_KNOWN`
+加一行；对不上也不会污染已有读数。
+
+> 2.0.1 同时**删掉了整套手动设置电量**（滑块 + 右键菜单 + `batteries.json`），
+> 理由很直接：既然能读到真值，任何人工填的数字都只是「看起来有电」。
+> 老版本留下的 `batteries.json` / `batteries_auto.json` 会被新版安装器顺手清掉。
+
 ---
 
 ## 五、逐个文件说明
@@ -255,25 +278,24 @@ click show_icons 设置 19.3ms 重绘 15.2ms 合计 34.4ms
 | 文件                     | 用处                                                                                                                                                                                                  |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tray_status.py`       | **整个软件的主程序**，约 2800 行。负责 HID/SetupAPI 枚举外设、读取电量、按电量与连接方式渲染 16/24/32px 图标、注册与增删托盘图标（`in_tray()` 决定谁显示）、右键菜单、写 `status_report.json`、`--uninstall` 卸载自身。偏好读写集中在 `get_settings()` / `set_setting()`。    |
-| `peripheral_center.py` | **设备中心窗口**，约 700 行。左侧设备列表、右侧环形电量与连接信息、手动电量滑块；`Painter` 负责纯绘制与命中区，`Center` 负责窗口与事件。被 `tray_status.py` 以 `import` 方式调用（打包时作为 hidden-import），也可 `python peripheral_center.py --shot out.png` 单独出图核对版式。 |
-| `installer.py`         | **安装 / 卸载向导**。选安装目录（默认 `%LOCALAPPDATA%\Programs\PeripheralStatus`，免管理员）→ 关闭运行中的实例 → 复制 exe/ico/出厂电量 → 清理旧版残留 → 写卸载登记 → 建开始菜单项 → 完成页询问“桌面快捷方式 / 开机自启动”。另有 `--silent` 静默安装与 `--check` 自检。             |
+| `peripheral_center.py` | **设备中心窗口**，约 700 行。左侧设备列表、右侧环形电量与连接信息、连接方式胶囊；`Painter` 负责纯绘制与命中区，`Center` 负责窗口与事件。被 `tray_status.py` 以 `import` 方式调用（打包时作为 hidden-import），也可 `python peripheral_center.py --shot out.png` 单独出图核对版式。 |
+| `installer.py`         | **安装 / 卸载向导**。选安装目录（默认 `%LOCALAPPDATA%\Programs\PeripheralStatus`，免管理员）→ 关闭运行中的实例 → 复制 exe/ico → 清理旧版残留（含 1.x 的 batteries.json） → 写卸载登记 → 建开始菜单项 → 完成页询问“桌面快捷方式 / 开机自启动”。另有 `--silent` 静默安装与 `--check` 自检。             |
 | `build.py`             | **一键构建**。托盘打进 `build/out/`，安装包打进 `dist/`，收尾自动清理 `dist/` 中除安装包外的所有文件。                                                                                                                                |
 
 ### 打包配置（4 个，均在根目录）
 
 | 文件                          | 用处                                                                                                                                                               |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PeripheralStatusTray.spec` | onefile + 无控制台；`datas` 打入 `app.ico` 与 `batteries.json`（绿色版无配置时吃内置出厂值）；`hiddenimports` 带上 `peripheral_center`；`excludes` 掉 numpy/scipy/pandas/matplotlib/Qt 以压体积。 |
-| `Installer.spec`            | 把 `build/out/PeripheralStatusTray.exe`、`app.ico`、`batteries.json` 一起打进 `payload/`；构建前断言托盘 exe 已存在。                                                               |
-| `version_tray.txt`          | 托盘 exe 的资源版本块（FileVersion 1.3.4.0），影响文件属性里显示的版本。                                                                                                                 |
+| `PeripheralStatusTray.spec` | onefile + 无控制台；`datas` 只打入 `app.ico`；`hiddenimports` 带上 `peripheral_center`；`excludes` 掉 numpy/scipy/pandas/matplotlib/Qt 以压体积。 |
+| `Installer.spec`            | 把 `build/out/PeripheralStatusTray.exe` 与 `app.ico` 一起打进 `payload/`；构建前断言托盘 exe 已存在。                                                               |
+| `version_tray.txt`          | 托盘 exe 的资源版本块（FileVersion 2.0.1.0），影响文件属性里显示的版本。                                                                                                                 |
 | `version_setup.txt`         | 同上，供安装包 exe 使用。                                                                                                                                                  |
 
-### 构建输入（2 个，随包发布）
+### 构建输入（1 个，随包发布）
 
-| 文件               | 用处                                                                       |
-| ---------------- | ------------------------------------------------------------------------ |
-| `app.ico`        | 程序图标（多尺寸 16→256 原生渲染）；同时是“三台设备都读不到电量”时托盘上的**兜底图标**，否则图标全无、右键菜单就点不到了。     |
-| `batteries.json` | **出厂手动电量**，键为 `VID_PID`（如 `"3837_1001": 100`）。设备不支持上报电量时靠它显示；手动值优先于自动探测。 |
+| 文件 | 用处 |
+| --- | --- |
+| `app.ico` | 程序图标（多尺寸 16→256 原生渲染）；同时是“三台设备都读不到电量”时托盘上的**兜底入口图标**，否则图标全无、右键菜单就点不到了。 |
 
 ### 程序运行目录里会生成什么
 
@@ -283,8 +305,7 @@ click show_icons 设置 19.3ms 重绘 15.2ms 合计 34.4ms
 | -------------------- | ------------------------------------------------------ | ---- |
 | `settings.json`      | 界面偏好：`show_icons` / `only_battery` / `refresh_seconds` | ✅    |
 | `connections.json`   | 手动连接方式（`wired` / `bluetooth` / `2.4g`）                 | ✅    |
-| `batteries.json`     | 手动电量（用户改过的值）                                           | ✅    |
-| `tray_timing.log`    | 开关耗时流水账（只留最近 150 行）。`变更=False` 说明没通知到托盘线程              | ❌    |
+| `tray_timing.log`    | 开关耗时流水账（只留最近 150 行）。`变更=False` 说明没通知到托盘线程                 | ❌    |
 | `status_report.json` | 每轮刷新的运行报告：电量、来源、连接方式、`shown_in_tray`。排查「图标为什么没出现」先看它   | ❌    |
 
 ### `tools/`：维护工具
@@ -335,11 +356,11 @@ type %TEMP%\peripheral_setup_result.json
 
 | # | 操作 | 预期 |
 |---|---|---|
-| A1 | 双击 `外设状态_安装程序.exe` | 出现深色向导，显示版本 1.3.4，默认目录 `%LOCALAPPDATA%\Programs\PeripheralStatus` |
-| A2 | 直接点“开始安装” | 进度逐条走动：关闭实例 → 复制 exe → 复制图标 → 写入电量 → 清理旧文件 → 写卸载登记 → 开始菜单 |
+| A1 | 双击 `外设状态_安装程序.exe` | 出现深色向导，显示版本 2.0.1，默认目录 `%LOCALAPPDATA%\Programs\PeripheralStatus` |
+| A2 | 直接点“开始安装” | 进度逐条走动：关闭实例 → 复制 exe → 复制图标 → 清理旧文件 → 写卸载登记 → 开始菜单 |
 | A3 | 完成页勾上“桌面快捷方式”“开机自启动” | 桌面出现“外设状态”图标（**双击直接打开管理界面**）；`启动` 文件夹出现 `PeripheralStatus.lnk`（静默启动，不带参数） |
 | A4 | 点“立即启动” | 托盘立刻出现图标，无控制台黑窗 |
-| A5 | 打开“设置 → 应用” | 列表里有“外设状态（托盘电量）1.3.4”，可卸载 |
+| A5 | 打开“设置 → 应用” | 列表里有“外设状态（托盘电量）2.0.1”，可卸载 |
 | A6 | 删除整个安装目录后运行 `--silent` | 无需任何点击即装完；`%TEMP%\peripheral_setup_result.json` 里 `files` 三个齐全、三个 `*_lnk` 与 `uninstall_entry` 全为 `true` |
 
 ### B. 托盘本体
@@ -347,20 +368,20 @@ type %TEMP%\peripheral_setup_result.json
 | # | 操作 | 预期 |
 |---|---|---|
 | B1 | 看通知区 | 键盘 Crush 80 **不出现**（无电量）；鼠标、耳机各一枚图标，图标下方带电量条 |
-| B2 | 鼠标悬停图标 | 提示“鼠标 迈从 MCHOSE K7 Ultra · 2.4G 无线 · 100%” |
-| B3 | 右键图标 | 菜单含：刷新 / 三个设备的连接方式与手动电量 / 打开设备中心 / 图标常显 / 开机自启 / 退出 |
+| B2 | 鼠标悬停图标 | 提示“鼠标 迈从 MCHOSE K7 Ultra · 2.4G 无线 · 电量 98%（厂商私有协议）” |
+| B3 | 右键图标 | 菜单含：刷新 / 三个设备的连接方式 / 打开设备中心 / 图标常显 / 开机自启 / 退出（**不再有“手动电量”子菜单**） |
 | B4 | 点“图标常显” | 图标被固定，不折叠进 `^` 溢出面板 |
 | B5 | 收起再展开通知区、重启 explorer | 图标仍在原位，电量与颜色不变 |
 | B6 | 拔掉鼠标接收器，等 30 秒 | 鼠标图标**自动消失**；插回后自动重现 |
-| B7 | 给键盘手动设一个电量 | 键盘图标立即出现，变绿；改回“自动”后再次消失 |
+| B7 | 点「设置 → 仅显示有电量的设备」关掉 | 键盘也占一个图标，电量位显示 `--`；再打开即消失 |
 
 ### C. 设备中心
 
 | # | 操作 | 预期 |
 |---|---|---|
-| C1 | 右键 → 打开设备中心（或双击 exe 带 `--center`） | 深色窗口 1096×719，左侧 3 台设备，右侧环形电量 |
+| C1 | 右键 → 打开设备中心（或双击 exe 带 `--center`） | 深色窗口 1080×680，左侧 3 台设备，右侧环形电量 |
 | C2 | 点左侧任一台 | 右侧切换到该设备，显示连接方式、电量来源、状态 |
-| C3 | 点“手动设置电量”拖滑块 | 环形数字与颜色实时变化，松手后托盘同步 |
+| C3 | 看「电量来源」一行 | 鼠标显示「厂商私有报文（feature 0x2A）」；键盘/耳机显示「—」，底部说明写清为什么没有 |
 | C4 | 点连接方式“蓝牙 / 2.4G / 有线” | 选中态切换，托盘图标上的连接符号跟着变 |
 | C5 | 点“重新读取” | “更新于”时间戳刷新 |
 | C6 | 点右上角 X | 窗口收起但**不退出进程**；再唤出时瞬间回来 |
@@ -371,8 +392,10 @@ type %TEMP%\peripheral_setup_result.json
 | C11 | 关掉「仅显示有电量的设备」 | Crush 80 也占一个图标，电量显示 `--` |
 | C12 | 点「60 秒」 | 底部文案变成「每 60 秒自动刷新」，且真的按 60 秒走 |
 | C13 | 任务栏设成「自动隐藏」后重复 C9 / C10 | 依然秒变：图标增删后程序会强制通知区重绘，不用鼠标划过整条任务栏 |
-| C14 | 把绿色版 exe 单独拷到空文件夹里运行 | 鼠标、耳机照样显示 100%（吃 exe 内置的出厂电量），**不是** `--` |
+| C14 | 把绿色版 exe 单独拷到空文件夹里运行 | 不依赖 `batteries.json`；鼠标从 `0x2A` 私有报文读到 98%，没有可信电量通道的键盘/耳机显示 `--` |
 | C15 | 点「在通知区显示设备图标」后查看 `tray_timing.log` | `图标同步` 十几毫秒、`变更=True`；图标在 50 ms 内增减完成 |
+| C16 | 跑 `PeripheralStatusTray.exe --battery-probe` | 每台设备列出私有集合里可读的帧与「尾部字节候选」；K7 Ultra 的 `0x2A` 帧尾部应是 `0x62`（98%），耳机只有一条 `ED 02 02 0E`（候选 14）会被判为票数不足 |
+| C17 | 拔掉鼠标，只留耳机和键盘 | 托盘只剩入口图标——耳机/键盘没有可信电量，按「只显示有电量的设备」规则不占位；设备中心里仍能看到它们「无电量数据」 |
 
 ### D. 卸载
 
@@ -380,14 +403,14 @@ type %TEMP%\peripheral_setup_result.json
 |---|---|---|
 | D1 | 开始菜单 → 卸载外设状态 | 弹确认框，确认后托盘退出、目录被删 |
 | D2 | 桌面快捷方式 / 自启项 | 一并消失 |
-| D3 | 重新安装 | 之前手动设的电量仍在（配置不覆盖） |
+| D3 | 重新安装 | `settings.json` 里的偏好保留；1.x 的 `batteries*.json` 会被清掉（已无用途） |
 | D4 | `外设状态_安装程序.exe --silent` 之后再 `PeripheralStatusTray.exe --uninstall --yes` | 无任何弹窗即卸载干净，可再次静默安装 |
 
 ---
 
 ## 八、两个必须知道的约束
 
-1. **不要移动或改名** `app.ico`、`batteries.json`、`version_*.txt` 与两个 `.spec`：它们被构建脚本按相对路径硬引用，程序也按 `app_dir()` 读配置。`connections.json` 与 `settings.json` 是程序按需生成的，可删可改——删掉即回到「自动识别连接方式 + 默认设置」。
+1. **不要移动或改名** `app.ico`、`version_*.txt` 与两个 `.spec`：它们被构建脚本按相对路径硬引用，程序也按 `app_dir()` 读配置。`connections.json` 与 `settings.json` 是程序按需生成的，可删可改——删掉即回到「自动识别连接方式 + 默认设置」。
 2. **不要杀进程结束托盘**：图形模式下消息循环在后台线程，直接 `taskkill` 会留下僵尸图标。退出请走右键菜单“退出”，或 `PeripheralStatusTray.exe --uninstall`。
 
 ---
@@ -410,10 +433,16 @@ python build.py            # 约 40 秒：托盘 exe → build/out，安装包 �
 
 ## 十一、已知限制
 
-- **电量靠手动录入**：本项目实测的三款设备（迈从 MCHOSE K7 Ultra、Crush 80、无线耳机）
-  固件都不声明 HID Battery Strength（usage page `0x06` / usage `0x20`），Windows 侧拿不到电量。
-  因此 `batteries.json` 提供出厂值，界面上也能随时手改。换成支持电量上报的设备时，
-  程序会优先用自动读数，不需要这份文件。
+- **电量只报告设备真给了的**：现在没有任何人工填写的值。标准 HID 通道、`Win32_Battery`、
+  厂商私有报文三条路都拿不到时，就显示「无电量数据」并且不占托盘。
+  本机实测：K7 Ultra 走私有报文读到 98%；Crush 80 是有线键盘，本来就没有电量；
+  V9 PRO 耳机只有一条 16 字节配置帧（`ED 02 02 0E`），没有可信电量字段。
+- **私有报文是按「尾部非零字节」推断的**：能覆盖大部分回帧式固件，但**不是通用协议**。
+  罗技 HID++、雷蛇 90 字节帧这类需要握手/特征表查询的厂商，单靠读一帧读不出来；
+  遇到这种设备，先用 `--battery-probe` 看实际报文，确认后再往 `VENDOR_BATTERY_KNOWN` 加规则。
+  未登记型号必须有**两处报文给出同一个值**才采信，所以宁可空着也不会显示错值。
+- **休眠时可能短暂读不到**：无线设备睡着后私有集合不一定应答，程序不使用陈旧缓存；
+  恢复活动后下一轮刷新会重新读取并让图标回来。
 - **仅 Windows**：深度依赖 `Shell_NotifyIcon`、`SetupAPI`、`NotifyIconSettings` 注册表，没有跨平台计划。
 - **未签名**：exe 无代码签名证书，首次运行有 SmartScreen 提示；个别杀软会误报 PyInstaller 单文件。
 - **图标常显依赖 Win11 的 `IsPromoted`**：Win10 没有该键，靠 `NIS_HIDDEN` 位实现，个别机器首次仍需手动把图标从 `^` 里拖出来一次。

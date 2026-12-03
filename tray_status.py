@@ -9,7 +9,7 @@
 - 图标按系统真实托盘像素（16/20/24/32…）原生渲染，≤16px 走整像素点阵，其余 4× 超采样
 - 图标在任务栏上强制「始终显示」，不被折叠进溢出面板（见 promote_tray_icons）
 - 品牌/用量来自 HID 固件字符串；电量优先 Windows 电池接口与 HID 标准字段
-- 每次刷新写 status_report.json；右键可手动修正连接方式与电量（手动值优先）
+- 每次刷新写 status_report.json；右键可手动修正连接方式
 - 每 30 秒自动刷新一次，一次 HID 枚举完成 品牌 / 用量 / 电量 采集
 
 依赖: pywin32, Pillow
@@ -57,7 +57,7 @@ from win32com.shell import shell, shellcon
 sys.modules.setdefault("tray_status", sys.modules[__name__])
 
 APP_NAME = "外设状态"
-APP_VERSION = "1.3.4"
+APP_VERSION = "2.0.1"
 TITLE = "鼠标键盘状态"
 CLASS_TRAY = "PeripheralStatusTrayClass"
 WM_TRAY = win32con.WM_USER + 20
@@ -96,6 +96,27 @@ INK_ON_LIGHT = (32, 40, 54, 255)
 CONN_LABEL = {"bluetooth": "蓝牙", "2.4g": "2.4G 无线", "wired": "有线",
               "none": "未检测到"}
 
+# --------------------------------------------------------------------------- #
+# 厂商私有电量
+#
+# 大量无线外设（尤其 2.4G 游戏外设）不实现 HID 标准的 Battery Strength
+# （usage page 0x06 / usage 0x20），而是回一帧厂商自定义报文，电量藏在某个
+# 字节里。这里按「尾部非零字节 = 百分比」解析，但**不盲信单帧**：
+#
+#   1. 已实测确认的型号写进 VENDOR_BATTERY_KNOWN，直接按表读；
+#   2. 没登记的型号要求**至少两处报文给出同一个值**才采信，否则宁可不显示。
+#
+# 第 2 条是必需的：本机耳机只有一条可读报文 `ED 02 02 0E`（尾部 0x0E=14），
+# 键盘有一条 `… 08`（尾部 8），单帧硬猜就会把 14 / 8 当成电量显示出去。
+# --------------------------------------------------------------------------- #
+VENDOR_BATTERY_KNOWN = {
+    # 迈从 K7 Ultra（2.4G 接收器）：0xFF0B 集合的 0x2A 帧，
+    # 实测 `2A 01 00 00 04 15 40 00 00 62 …`，尾部非零字节 0x62 = 98%。
+    ("3837", "1001"): (0xFF0B, 0x2A),
+}
+VENDOR_MIN_VOTES = 2          # 推断结果至少要有两处报文互相印证
+
+
 WIRELESS_DONGLE_VIDS = {
     "046D", "1B1C", "1532", "0B05", "258A", "2DC8",
     "320F", "3837", "2E7E", "291D",
@@ -110,8 +131,8 @@ CONN_KNOWN = {
     "291D_385D": "2.4g",    # 迈从 V9 PRO 耳机，C-Media 2.4G 音频接收器
 }
 
-# 已确认的耳机型号：2.4G 音频接收器通常不暴露标准电量，只能按型号识别，
-# 电量走手动配置（与 K7 Ultra 鼠标同一套机制）。
+# 已确认的耳机型号：2.4G 音频接收器的产品字符串较笼统，按 VID/PID 补全品牌型号。
+# 电量仍只从标准 HID 或可信私有报文读取，不使用人工填值。
 HEADSET_KNOWN = {
     "291D_385D": {"brand": "迈从 MCHOSE", "model": "V9 PRO"},
 }
@@ -211,15 +232,6 @@ def app_dir():
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
-
-
-def bundled_path(name):
-    """onefile 解包目录里的随包资源（源码运行时没有，返回 None）。"""
-    root = getattr(sys, "_MEIPASS", None)
-    if not root:
-        return None
-    path = os.path.join(root, name)
-    return path if os.path.exists(path) else None
 
 
 def json_config(name):
@@ -347,29 +359,6 @@ def schedule_refresh(delay):
     threading.Thread(target=worker, daemon=True).start()
 
 
-def load_battery_overrides():
-    """手动电量：程序目录的 batteries.json 优先，缺失时退回 exe 内置的出厂值。
-
-    内置一份是必需的：K7 Ultra / Crush 80 / V9 PRO 的固件都不声明 Battery
-    Strength，自动读电量的通道根本不存在，这份文件是唯一来源。缺了它整机
-    所有设备都会变成「无电量数据」，托盘一个设备图标都不剩——只发一个绿色
-    exe 到新机器时正是这种情况。
-    """
-    data = load_json("batteries.json")
-    if data:
-        return data
-    bundled = bundled_path("batteries.json")
-    if bundled:
-        try:
-            with open(bundled, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                return data
-        except Exception as exc:
-            log_error("读取内置电量种子失败: {}".format(exc))
-    return {}
-
-
 def set_connection_override(kind, value):
     data = STATE["data"]
     if not data or kind not in data:
@@ -383,22 +372,6 @@ def set_connection_override(kind, value):
     else:
         overrides[key] = value
     save_json("connections.json", overrides)
-    start_refresh(force=True)
-
-
-def set_battery_override(kind, value):
-    data = STATE["data"]
-    if not data or kind not in data:
-        return
-    key = data[kind].get("key")
-    if not key:
-        return
-    overrides = load_battery_overrides()
-    if value is None:
-        overrides.pop(key, None)
-    else:
-        overrides[key] = int(value)
-    save_json("batteries.json", overrides)
     start_refresh(force=True)
 
 
@@ -602,7 +575,7 @@ def iter_hid_devices(access_modes=(GENERIC_RW, GENERIC_READ, 0), limit=120):
         api.setup.SetupDiDestroyDeviceInfoList(hdev)
 
 
-def _read_hid_string(api, handle, fn):
+def _read_hid_string(handle, fn):
     buf = ctypes.create_unicode_buffer(256)
     try:
         if fn(handle, buf, 512):
@@ -714,10 +687,7 @@ def value_caps(api, pre, report_type):
             "usage": cap.UsageMin,
             "usage_max": cap.UsageMax,
             "report_id": cap.ReportID,
-            "bit_size": cap.BitSize,
-            "count": cap.ReportCount,
             "logical_max": cap.LogicalMax,
-            "is_range": bool(cap.IsRange),
         })
     return result
 
@@ -736,12 +706,12 @@ def _battery_from_device(api, dev):
                       else caps.InputReportByteLength)
             if not 2 <= length <= 256:
                 continue
-            report_ids = set()
-            for cap in value_caps(api, pre, report_type):
-                if cap["page"] == USAGE_PAGE_BATTERY and \
-                        cap["usage"] <= USAGE_BATTERY_STRENGTH <= max(
-                            cap["usage_max"], cap["usage"]):
-                    report_ids.add(cap["report_id"])
+            caps_for_type = value_caps(api, pre, report_type)
+            battery_caps = [cap for cap in caps_for_type
+                            if cap["page"] == USAGE_PAGE_BATTERY
+                            and cap["usage"] <= USAGE_BATTERY_STRENGTH <= max(
+                                cap["usage_max"], cap["usage"])]
+            report_ids = {cap["report_id"] for cap in battery_caps}
             for report_id in sorted(report_ids):
                 raw = _read_report(api, dev, name, length, report_id)
                 if raw is None:
@@ -754,13 +724,11 @@ def _battery_from_device(api, dev):
                     ctypes.byref(value), pre, buf, len(raw))
                 if status != HIDP_STATUS_SUCCESS:
                     continue
-                logical_max = 100
-                for cap in value_caps(api, pre, report_type):
-                    if cap["report_id"] == report_id and cap["logical_max"] > 0:
-                        logical_max = cap["logical_max"]
-                        break
-                pct = int(value.value) if logical_max in (0, 100) else int(
-                    round(value.value * 100.0 / logical_max))
+                logical_max = next((cap["logical_max"] for cap in battery_caps
+                                    if cap["report_id"] == report_id
+                                    and cap["logical_max"] > 0), 100)
+                pct = (int(value.value) if logical_max == 100 else
+                       int(round(value.value * 100.0 / logical_max)))
                 if not 0 <= pct <= 100:
                     continue
                 return {
@@ -775,23 +743,95 @@ def _battery_from_device(api, dev):
     return None
 
 
+def _tail_percent(payload):
+    """取报文尾部第一个非零字节当电量百分比；0 和 >100 一律不采信。
+
+    厂商私有报文普遍会用 0x00 或 0xFF 把剩余字节填满，所以「末字节」要理解成
+    「从尾部往前第一个有意义的字节」：`… 00 00 62 00 00` → 0x62 = 98%。
+    满填充是 0xFF 的报文（例如 LED 配置位图）会得到 255，直接被 >100 挡掉。
+    """
+    for byte in reversed(payload):
+        if byte:
+            return byte if 1 <= byte <= 100 else None
+    return None
+
+
+def _vendor_reports(api, dev):
+    """产出厂商私有集合里、设备自己声明过的报告：(page, kind, id, body)。"""
+    caps = dev.caps
+    if caps is None or caps.UsagePage < 0xFF00:
+        return
+    pre = preparsed_data(api, dev.handle)
+    if not pre:
+        return
+    try:
+        for name, rtype in REPORT_TYPES:
+            length = (caps.FeatureReportByteLength if name == "feature"
+                      else caps.InputReportByteLength)
+            if not 2 <= length <= 256:
+                continue
+            ids = sorted({cap["report_id"] for cap in value_caps(api, pre, rtype)})
+            for report_id in ids:
+                raw = _read_report(api, dev, name, length, report_id)
+                if not raw:
+                    continue
+                body = raw[1:] if report_id and raw[0] == report_id else raw
+                yield caps.UsagePage, name, report_id, body
+    finally:
+        api.hid.HidD_FreePreparsedData(pre)
+
+
+def _known_vendor_battery(api, dev, rule):
+    """按已实测的型号规则读一帧，返回 (pct, 描述) 或 None。"""
+    page, report_id = rule
+    caps = dev.caps
+    if caps is None or caps.UsagePage != page:
+        return None
+    for name in ("feature", "input"):
+        length = (caps.FeatureReportByteLength if name == "feature"
+                  else caps.InputReportByteLength)
+        if not 2 <= length <= 256:
+            continue
+        raw = _read_report(api, dev, name, length, report_id)
+        if not raw:
+            continue
+        body = raw[1:] if report_id and raw[0] == report_id else raw
+        pct = _tail_percent(body)
+        if pct is not None:
+            return pct, "厂商私有报文（{} 0x{:02X}）".format(name, report_id)
+    return None
+
+
+def _consensus_percent(candidates):
+    """多帧一致才采信；返回 (百分比, 票数)，不足时返回 (None, 最高票数)。"""
+    votes = {}
+    for pct in candidates:
+        votes[pct] = votes.get(pct, 0) + 1
+    if not votes:
+        return None, 0
+    pct, count = max(votes.items(), key=lambda item: (item[1], item[0]))
+    return (pct, count) if count >= VENDOR_MIN_VOTES else (None, count)
+
+
 def scan_hid():
-    """一次枚举完成：固件品牌名、顶层用途、标准电量。
+    """一次枚举完成：固件品牌名、顶层用途、标准电量、厂商私有电量。
 
     返回 {"strings": {(vid,pid): (厂商, 产品)},
           "usage":   {(vid,pid): [[page, usage], ...]},
-          "battery": {(vid,pid): {...}}}
+          "battery": {(vid,pid): {...}},
+          "vendor":  {(vid,pid): {"pct", "source"}}}
     """
     api = hid_api()
-    strings, usage, battery = {}, {}, {}
+    strings, usage, battery, vendor = {}, {}, {}, {}
+    votes = {}
     try:
         with contextlib.closing(iter_hid_devices()) as devices:
             for dev in devices:
                 key = (dev.vid, dev.pid)
                 if key not in strings:
                     strings[key] = (
-                        _read_hid_string(api, dev.handle, api.hid.HidD_GetManufacturerString),
-                        _read_hid_string(api, dev.handle, api.hid.HidD_GetProductString))
+                        _read_hid_string(dev.handle, api.hid.HidD_GetManufacturerString),
+                        _read_hid_string(dev.handle, api.hid.HidD_GetProductString))
                 caps = dev.caps
                 if caps is None:
                     continue
@@ -800,13 +840,74 @@ def scan_hid():
                     item = _battery_from_device(api, dev)
                     if item:
                         battery[key] = item
+                if key in battery:
+                    continue           # 有标准通道就不用碰私有报文
+                rule = VENDOR_BATTERY_KNOWN.get(key)
+                if rule:
+                    hit = _known_vendor_battery(api, dev, rule)
+                    if hit:
+                        vendor[key] = {"pct": hit[0], "source": hit[1]}
+                        continue
+                for _page, _kind, _rid, body in _vendor_reports(api, dev):
+                    pct = _tail_percent(body)
+                    if pct is None:
+                        continue
+                    votes.setdefault(key, []).append(pct)
     except Exception:
         pass
+
+    # 按「至少两处报文给出同一个值」采信本轮推断；不使用缓存，
+    # 保证每次刷新都读取设备当前电量，避免充电/放电后图标滞后。
+    for key, candidates in votes.items():
+        pct, count = _consensus_percent(candidates)
+        if pct is not None:
+            vendor[key] = {"pct": pct, "source": "厂商私有报文（{} 处一致）".format(count)}
     return {
         "strings": strings,
         "usage": {k: sorted([list(u) for u in v]) for k, v in usage.items()},
         "battery": battery,
+        "vendor": vendor,
     }
+
+
+def battery_probe():
+    """诊断用：列出每台设备的私有报文候选，方便给新厂商补 VENDOR_BATTERY_KNOWN。
+
+    每项给出 {page, kind, id, tail, tail_hex, raw}：
+    `tail` 就是「尾部第一个非零字节」，落在 1–100 才有可能是电量。
+    """
+    api = hid_api()
+    result = []
+    with contextlib.closing(iter_hid_devices()) as devices:
+        for dev in devices:
+            caps = dev.caps
+            if caps is None or caps.UsagePage < 0xFF00:
+                continue
+            item = {"key": "{}_{}".format(dev.vid, dev.pid),
+                    "page": "0x{:04X}".format(caps.UsagePage),
+                    "usage": "0x{:04X}".format(caps.Usage)}
+            if (dev.vid, dev.pid) in VENDOR_BATTERY_KNOWN:
+                item["rule"] = "已登记 {}".format(
+                    "0x{:04X}/0x{:02X}".format(*VENDOR_BATTERY_KNOWN[(dev.vid, dev.pid)]))
+            candidates, samples = [], []
+            for page, kind, report_id, body in _vendor_reports(api, dev):
+                tail = _tail_percent(body)
+                samples.append({
+                    "page": "0x{:04X}".format(page), "type": kind,
+                    "id": "0x{:02X}".format(report_id),
+                    "tail": tail, "len": len(body),
+                    "raw": body[:24].hex(),
+                })
+                if tail is not None:
+                    candidates.append(tail)
+            item["samples"] = samples[:12]
+            item["candidates"] = candidates
+            pct, count = _consensus_percent(candidates)
+            item["verdict"] = ("采信 {}%（{} 处一致）".format(pct, count)
+                               if pct is not None else
+                               "票数不足，不采信（最高 {} 票）".format(count))
+            result.append(item)
+    return result
 
 
 def hid_diagnose():
@@ -993,7 +1094,7 @@ def describe_device(device, hid_info=None):
 
 
 def detect_connections(devices, overrides):
-    """蓝牙 > 手动 > 同一 VID&PID 同时挂鼠标键盘(2.4G 接收器) > 接收器 VID > 有线。"""
+    """手动 > 蓝牙 > 已知型号 > 复合接收器/无线 VID > 有线。"""
     mouse_ids = {device_key(d) for d in devices["mouse"] if d["vid"]}
     keyboard_ids = {device_key(d) for d in devices["keyboard"] if d["vid"]}
     shared_ids = mouse_ids & keyboard_ids
@@ -1029,8 +1130,7 @@ def detect_connections(devices, overrides):
             d["conn"] = conn if conn in CONN_LABEL else "wired"
 
 
-def build_result(devices, batteries, hid_info):
-    battery_overrides = load_battery_overrides()
+def build_result(devices, hid_info):
 
     def real_kind(device):
         """按厂商官方资料纠正 WMI 对复合 HID 接口的误分类。"""
@@ -1078,14 +1178,12 @@ def build_result(devices, batteries, hid_info):
         threshold = 0 if (best is not None and real_kind(best) == kind) else 100
         if best is not None and device_score(best, kind) < threshold:
             best = None
-        selected[kind] = _entry(kind, best, hid_info, battery_overrides,
-                                BATTERY_STATE_TEXT)
+        selected[kind] = _entry(kind, best, hid_info)
 
     # 耳机：只有 HID 枚举到接收器/本体才算在位，绝不凭空显示
     headsets = [d for d in devices.get("headset", []) if real_kind(d) == "headset"]
     best_headset = max(headsets, key=lambda d: device_score(d, "headset")) if headsets else None
-    selected["headset"] = _entry("headset", best_headset, hid_info, battery_overrides,
-                                 BATTERY_STATE_TEXT,
+    selected["headset"] = _entry("headset", best_headset, hid_info,
                                  extra=HEADSET_KNOWN.get(device_key(best_headset or {}), {}))
 
     result = {kind: selected[kind] for kind in KINDS}
@@ -1095,8 +1193,13 @@ def build_result(devices, batteries, hid_info):
     return result
 
 
-def _entry(kind, device, hid_info, battery_overrides, state_text, extra=None):
-    """把选中的设备整理成 UI/托盘统一使用的条目。"""
+def _entry(kind, device, hid_info, extra=None):
+    """把选中的设备整理成 UI/托盘统一使用的条目。
+
+    电量只有设备自己给的：标准 HID Battery Strength、Windows Win32_Battery，
+    或者厂商私有报文（在 collect_status 里已经并进 device["battery"]）。
+    这里不再接受任何人工设定值。
+    """
     extra = extra or {}
     if device is None:
         return {
@@ -1110,16 +1213,11 @@ def _entry(kind, device, hid_info, battery_overrides, state_text, extra=None):
         label = "{} {}".format(extra["brand"], extra["model"])
     b = device.get("battery")
     pct = b["pct"] if b else None
-    if b and b.get("source_kind") == "hid":
+    if b and b.get("source_kind") in ("hid", "vendor"):
         state = b.get("state_text") or "自动探测"
     else:
-        state = state_text.get(b["state"], "") if b else ""
+        state = BATTERY_STATE_TEXT.get(b["state"], "") if b else ""
     source = b.get("source") if b else None
-    override = battery_overrides.get(device_key(device))
-    if override is not None:
-        pct = int(override)
-        state = "手动设置"
-        source = "手动设置（batteries.json）"
     return {
         "kind": kind, "detected": True, "label": label,
         "pct": pct,
@@ -1129,7 +1227,6 @@ def _entry(kind, device, hid_info, battery_overrides, state_text, extra=None):
         "source": source,
         "vid": device.get("vid", ""), "pid": device.get("pid", ""),
         "brand": extra.get("brand", ""), "model": extra.get("model", ""),
-        "battery_auto": bool(b and b.get("source_kind") == "hid"),
     }
 
 
@@ -1237,8 +1334,15 @@ def collect_status():
                         "source": auto.get("source") or "HID 自动探测",
                         "state_text": auto.get("state") or "自动探测",
                     }
+                    continue
+                vendor = hid["vendor"].get((d["vid"], d["pid"]))
+                if vendor:
+                    d["battery"] = {
+                        "pct": vendor["pct"], "state": 0, "source_kind": "vendor",
+                        "source": vendor["source"], "state_text": "厂商私有协议",
+                    }
         detect_connections(devices, load_overrides())
-        return build_result(devices, batteries, hid["strings"])
+        return build_result(devices, hid["strings"])
     except Exception as exc:
         failed = {
             kind: {"kind": kind, "detected": False, "label": "读取失败",
@@ -1482,7 +1586,6 @@ def taskbar_is_light():
         return _THEME["light"]
     light = False
     try:
-        import winreg
         key = winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
             r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
@@ -1991,7 +2094,7 @@ def make_tip(kind, info):
         if info.get("state"):
             power += "（{}）".format(info["state"])
     else:
-        power = "无电量数据（右键可手动设置）"
+        power = "无电量数据"
     # Shell_NotifyIcon 的提示文本上限 128 字符，超出会被截断或整条丢弃
     return "{}：{}\n{} · {}".format(
         name, info.get("label", ""), CONN_LABEL.get(info.get("conn"), ""), power
@@ -2361,11 +2464,9 @@ MENU_PROMOTE = 1005
 MENU_SHOW_ICONS = 1006
 MENU_SETTINGS = 1007
 MENU_CONN_BASE = 2000          # 每类设备占 10 个命令位
-MENU_BATT_BASE = 3000
 
 CONN_CHOICES = (("auto", "自动识别"), ("bluetooth", "蓝牙"),
                 ("2.4g", "2.4G 无线"), ("wired", "有线"))
-BATT_CHOICES = [(None, "自动读取")] + [(v, "{}%".format(v)) for v in range(0, 101, 10)]
 
 
 def show_context_menu(hwnd):
@@ -2380,13 +2481,10 @@ def show_context_menu(hwnd):
         if not info.get("detected"):
             continue
         base = MENU_CONN_BASE + index * 10
-        # 没有电量的设备不占托盘，但这里仍可手动指定电量把它「点亮」
+        # 没有电量的设备不占托盘，但这里仍能改连接方式（影响图标上的符号）
         hidden = "" if in_tray(info) else "（无电量·不显示图标）"
-        _append_choice_menu(menu, base, "{}连接方式".format(KIND_LABEL[kind]),
+        _append_choice_menu(menu, base, "{}连接方式{}".format(KIND_LABEL[kind], hidden),
                             CONN_CHOICES, info.get("conn", "wired"))
-        _append_choice_menu(menu, MENU_BATT_BASE + index * 10,
-                            "{}电量（手动）{}".format(KIND_LABEL[kind], hidden),
-                            BATT_CHOICES, info.get("pct"))
 
     win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
     settings = get_settings()
@@ -2425,10 +2523,6 @@ def show_context_menu(hwnd):
         index, offset = divmod(cmd - MENU_CONN_BASE, 10)
         if offset < len(CONN_CHOICES):
             set_connection_override(KINDS[index], CONN_CHOICES[offset][0])
-    elif MENU_BATT_BASE <= cmd < MENU_BATT_BASE + len(KINDS) * 10:
-        index, offset = divmod(cmd - MENU_BATT_BASE, 10)
-        if offset < len(BATT_CHOICES):
-            set_battery_override(KINDS[index], BATT_CHOICES[offset][0])
 
 
 # --------------------------------------------------------------------------- #
@@ -2625,7 +2719,7 @@ def uninstall_app(confirm=True):
                 APP_NAME + " 卸载",
                 "确定要卸载 外设状态 吗？\n\n"
                 "将删除程序文件、桌面与开始菜单快捷方式、开机自启，\n"
-                "以及手动记录的电量值。")
+                "以及程序目录中的本地数据。")
         finally:
             root.destroy()
         if not ok:
@@ -2731,6 +2825,8 @@ def main():
     parser.add_argument("--hid", action="store_true", help="输出 HID 固件品牌字符串后退出")
     parser.add_argument("--hid-battery", action="store_true",
                         help="诊断 HID 报告与标准电量字段后退出")
+    parser.add_argument("--battery-probe", action="store_true",
+                        help="列出厂商私有报文里的电量候选后退出（适配新设备用）")
     parser.add_argument("--devices", action="store_true", help="输出全部候选设备后退出")
     parser.add_argument("--preview", action="store_true", help="生成图标设计稿后退出")
     parser.add_argument("--icon", action="store_true", help="生成 app.ico 后退出")
@@ -2762,6 +2858,9 @@ def main():
         return
     if args.hid_battery:
         print(json.dumps(hid_diagnose(), ensure_ascii=False, indent=2))
+        return
+    if args.battery_probe:
+        print(json.dumps(battery_probe(), ensure_ascii=False, indent=2))
         return
     if args.devices:
         print(json.dumps(collect_devices_debug(), ensure_ascii=False, indent=2))

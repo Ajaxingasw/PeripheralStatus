@@ -30,15 +30,14 @@ import win32com.client
 from win32com.shell import shell, shellcon
 
 APP_NAME = "外设状态"
-APP_VERSION = "1.3.4"
+APP_VERSION = "2.0.1"
 EXE_NAME = "PeripheralStatusTray.exe"
 TRAY_CLASS = "PeripheralStatusTrayClass"
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PeripheralStatus"
 
-# 旧版本可能留在安装目录里的运行时产物：装新版时顺手清掉，避免「新装的程序
-# 带着上一台机器的调试痕迹」。用户偏好 settings.json、手动电量 batteries.json
-# 和耗时日志 tray_timing.log 都不在此列（那是用户数据 / 观测依据）。
-STALE_FILES = ("connections.json", "tray_error.log", "status_report.json")
+# 覆盖安装只清理可重新生成的报告/日志，保留 settings.json 与 connections.json
+# 两项当前用户配置。旧版电量迁移文件在下方单独清除。
+STALE_FILES = ("tray_error.log", "status_report.json", "tray_timing.log")
 
 # ---- 与设备中心一致的深色配色 ------------------------------------------- #
 BG = "#0b0e13"
@@ -161,7 +160,7 @@ def write_uninstall_entry(target):
                             ("DisplayIcon", os.path.join(target, "app.ico")),
                             ("InstallLocation", target),
                             ("UninstallString", '"{}" --uninstall'.format(exe)),
-                            ("QuietUninstallString", '"{}" --uninstall'.format(exe))):
+                            ("QuietUninstallString", '"{}" --uninstall --yes'.format(exe))):
             winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
         for name in ("NoModify", "NoRepair"):
             winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, 1)
@@ -191,22 +190,26 @@ def do_install(target, post):
         raise RuntimeError("安装位置不可写：{}（请换一个目录，或先关掉占用它的程序）"
                            .format(target)) from exc
 
-    for name in (EXE_NAME, "app.ico", "batteries.json"):
+    for name in (EXE_NAME, "app.ico"):
         source = os.path.join(src, name)
         dest = os.path.join(target, name)
         if not os.path.exists(source):
-            continue
-        # 手动电量既是出厂种子也是用户数据：
-        #   新机器——必须带上，否则三款设备都读不到电量，托盘会全空；
-        #   覆盖安装——已有文件原样保留，不冲掉用户改过的值。
-        if name == "batteries.json" and os.path.exists(dest):
-            post("保留已有的手动电量设置")
             continue
         try:
             shutil.copy2(source, dest)
         except OSError as exc:
             raise RuntimeError("复制 {} 失败：{}（程序可能还在运行）".format(name, exc)) from exc
         post("复制 {}".format(name))
+
+    # 1.x 的遗留：手动电量文件已经不参与任何计算，覆盖安装时顺手清掉
+    for name in ("batteries.json", "batteries_auto.json"):
+        stale = os.path.join(target, name)
+        if os.path.exists(stale):
+            try:
+                os.remove(stale)
+                post("清理旧版手动电量文件 {}".format(name))
+            except OSError:
+                pass
 
     # 清掉上一版留下的调试产物，新装环境从干净状态开始
     for name in STALE_FILES:
@@ -411,7 +414,6 @@ class SetupUI:
         self.page.place_forget()
         page = tk.Frame(self.root, bg=BG)
         page.place(x=0, y=96, width=760, height=444)
-        self.done_page = page
 
         card = tk.Frame(page, bg=PANEL, highlightthickness=1,
                         highlightbackground=STROKE)
