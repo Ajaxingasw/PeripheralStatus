@@ -41,15 +41,15 @@ Windows 托盘小工具，读取鼠标 / 键盘 / 耳机的连接方式与电量
 
 设备中心（左：设备列表与电量条；右：环形电量、连接方式、手动覆盖）：
 
-![设备中心](screenshots/center.png)
+![设备中心](center.png)
 
 设置页（改完立即生效，不用重启）：
 
-![设置](screenshots/settings.png)
+![设置](settings.png)
 
 托盘图标：16 / 24 / 32 px 三档，按电量变色（0–20% 红、20–50% 黄、50–100% 绿），细线条 + 透明底，适配深色与浅色任务栏：
 
-![托盘图标](screenshots/tray_icons.png)
+![托盘图标](tray_icons.png)
 
 ---
 
